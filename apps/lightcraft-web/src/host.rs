@@ -243,6 +243,8 @@ mod bridge {
         Parent { parent: web_sys::Window, origin: String },
         /// `data-host="page"`: DOM `CustomEvent`s on the editor's own canvas.
         Page { canvas: web_sys::HtmlCanvasElement },
+        /// OneOS's Craft window: the `craft:*` protocol ([`crate::oneos`]); each event maps to its `craft:*` form.
+        OneOs(crate::oneos::Link),
     }
 
     impl Transport {
@@ -271,6 +273,21 @@ mod bridge {
                     let custom =
                         web_sys::CustomEvent::new_with_event_init_dict(event, &init).map_err(|e| js_error(&e, "couldn't create the event"))?;
                     canvas.dispatch_event(&custom).map_err(|e| js_error(&e, "couldn't dispatch the event"))?;
+                    Ok(())
+                }
+                Transport::OneOs(link) => {
+                    let get = |key: &str| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()).unwrap_or(JsValue::UNDEFINED);
+                    match event {
+                        "lightcraft:ready" => link.post_ready(),
+                        "lightcraft:failed" => link.post_failed(&get("error").as_string().unwrap_or_default()),
+                        "lightcraft:dirty" => link.post_dirty(get("dirty").as_bool().unwrap_or(false)),
+                        "lightcraft:save" => {
+                            let buffer = transfer.cloned().ok_or("no bytes to save")?;
+                            link.post_save_buffer(&get("name").as_string().unwrap_or_default(), buffer)?;
+                        }
+                        // `lightcraft:response` answers a `lightcraft:cmd`, which OneOS never sends (it refuses `craft:command`).
+                        _ => {}
+                    }
                     Ok(())
                 }
             }
@@ -308,6 +325,12 @@ mod bridge {
             Some(Self { transport: Transport::Parent { parent, origin }, incoming: Rc::default(), dirty: Rc::default() })
         }
 
+        /// The OneOS bridge, when OneOS hosts the editor (`globalThis.__craftHost`).
+        pub fn oneos() -> Option<Self> {
+            let spec = crate::oneos::Spec { app: "light", default_name: super::DEFAULT_OPEN_NAME, max_open_bytes: crate::backup::MAX_BYTES as u32, mime: mime_of };
+            Some(Self { transport: Transport::OneOs(crate::oneos::Link::new(spec)?), incoming: Rc::default(), dirty: Rc::default() })
+        }
+
         /// The page bridge for `data-host="page"`: the host page runs LightCraft in its own
         /// document and hears the app's DOM `CustomEvent`s on this canvas.
         pub fn for_page(canvas: &web_sys::HtmlCanvasElement) -> Self {
@@ -340,6 +363,20 @@ mod bridge {
                         // the listener lives as long as the page
                         on_message.forget();
                     }
+                }
+                Transport::OneOs(link) => {
+                    let (opens, refusals) = (self.incoming.clone(), self.incoming.clone());
+                    let woken = ctx.clone();
+                    link.listen(
+                        move |name, array| {
+                            opens.borrow_mut().push(Incoming::Open { name, bytes: array.to_vec() });
+                            ctx.request_repaint();
+                        },
+                        move |line| {
+                            refusals.borrow_mut().push(Incoming::Refused(line));
+                            woken.request_repaint();
+                        },
+                    );
                 }
                 Transport::Page { canvas } => {
                     // non-bubbling events: the page dispatches on the canvas, the canvas listens
@@ -431,6 +468,19 @@ mod bridge {
         if let Some(m) = Incoming::parse(raw) {
             incoming.borrow_mut().push(m);
             ctx.request_repaint();
+        }
+    }
+
+    /// The media type a file handed to OneOS goes under.
+    fn mime_of(name: &str) -> &'static str {
+        match name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref() {
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("png") => "image/png",
+            Some("tif" | "tiff") => "image/tiff",
+            Some("webp") => "image/webp",
+            Some("zip") => "application/zip",
+            Some("json") => "application/json",
+            _ => "application/octet-stream",
         }
     }
 

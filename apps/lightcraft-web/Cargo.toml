@@ -65,6 +65,7 @@ web-sys = { workspace = true, features = [
     "IdbVersionChangeEvent",
     "Location",
     "MessageEvent",
+    "MessagePort",
     "Navigator",
     "Performance",
     "StorageManager",

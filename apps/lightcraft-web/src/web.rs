@@ -975,12 +975,10 @@ pub fn start(chinese_font: Vec<u8>) {
     // be downloaded and hears about unsaved changes (see `host`). `data-host="page"` on the
     // canvas opts a page in instead: it runs LightCraft in its own document and talks over DOM
     // `CustomEvent`s on the canvas. `?host=parent` wins when a page asks for both.
-    let canvas = window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id("lightcraft_canvas"))
-        .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok());
+    let canvas = crate::carrier::canvas("lightcraft_canvas");
     let mode = crate::host::transport_for(canvas.as_ref().and_then(|c| c.get_attribute("data-host")).as_deref(), &opts.query);
-    let bridge = mode.and_then(|m| crate::host::Bridge::for_mode(m, canvas.as_ref()));
+    // OneOS's Craft window (`__craftHost`) first: it speaks `craft:*`, not `lightcraft:*`.
+    let bridge = crate::host::Bridge::oneos().or_else(|| mode.and_then(|m| crate::host::Bridge::for_mode(m, canvas.as_ref())));
     if mode == Some(crate::host::Mode::Parent) && bridge.is_none() {
         log::warn!(
             "lightcraft: ?host=parent, but this page is not framed, has an opaque origin, or its parent is on another origin; exports keep downloading"
@@ -1007,6 +1005,7 @@ pub fn start(chinese_font: Vec<u8>) {
         };
         let boot = boot(opts, bridge.clone()).await;
         let runner = eframe::WebRunner::new();
+        crate::carrier::keep(&runner);
         let r = runner.start(canvas, eframe::WebOptions::default(), Box::new(move |cc| Ok(Box::new(WebApp::new(cc, boot, chinese_font))))).await;
         match r {
             Ok(()) => {
