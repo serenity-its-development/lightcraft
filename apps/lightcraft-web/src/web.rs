@@ -552,9 +552,11 @@ impl WebApp {
         let mut problem = None;
         // a library that couldn't be read is not opened: it would show incomplete, then save over the stored copy
         let read_failed = load_error.is_some();
+        // OneOS opens a file into the library: a new library starts empty, not seeded with the demo photos
+        let hosted = bridge.as_ref().is_some_and(|b| b.is_oneos());
         let opened = match load_error {
             Some(e) => Err(format!("{e}. Nothing was changed in storage")),
-            None => session.open_library_in(stores, true).cloned().map_err(|e| e.to_string()),
+            None => session.open_library_in(stores, !hosted).cloned().map_err(|e| e.to_string()),
         };
         match opened {
             Ok(r) => log::info!(
@@ -608,6 +610,10 @@ impl WebApp {
             app.ui = ui;
         }
         app.ui = app.ui.sanitized();
+        if hosted {
+            // a startup modal holds the import queue (drop_gate): the file OneOS opens would wait behind the tour
+            app.ui.seen_version = Some(env!("CARGO_PKG_VERSION").to_string());
+        }
         app.library_problem = problem;
         let n = opts.workers.unwrap_or_else(|| {
             let cores = window().map_or(1, |w| w.navigator().hardware_concurrency() as usize);

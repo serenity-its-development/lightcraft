@@ -331,6 +331,11 @@ mod bridge {
             Some(Self { transport: Transport::OneOs(crate::oneos::Link::new(spec)?), incoming: Rc::default(), dirty: Rc::default() })
         }
 
+        /// Whether OneOS hosts the editor: it opens a file, so there is no demo library and no first-run modal over it.
+        pub fn is_oneos(&self) -> bool {
+            matches!(self.transport, Transport::OneOs(_))
+        }
+
         /// The page bridge for `data-host="page"`: the host page runs LightCraft in its own
         /// document and hears the app's DOM `CustomEvent`s on this canvas.
         pub fn for_page(canvas: &web_sys::HtmlCanvasElement) -> Self {
